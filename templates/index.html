@@ -45,7 +45,6 @@
            
         </div>
 
-        <!-- NEW CRUDE MIX CONFIGURATION SECTION -->
         <div class="input-section">
             <h2>🛢️ Crude Mix Configuration</h2>
             <p><em>Define the crude oil blend for processing. Total must equal 100%</em></p>
@@ -67,7 +66,6 @@
                         </tr>
                     </thead>
                     <tbody id="crudeMixTableBody">
-                        <!-- Default crude mix rows -->
                         <tr class="crude-mix-row">
                             <td style="padding: 5px;"><input type="text" class="crude-name-input" value="Bonny Light" placeholder="Enter crude name" style="width: 90%;" onchange="updateCrudeMix()"></td>
                             <td style="padding: 5px; text-align: center;"><input type="number" class="crude-percentage-input" value="50" min="0" max="100" step="0.1" style="width: 80px;" onchange="updateCrudeMix()"></td>
@@ -115,7 +113,6 @@
             </div>
         </div>
 
-        <!-- NEW INVENTORY CONTROLS SECTION -->
         <div class="input-section">
             <h2>📊 INVENTORY RANGE CONTROLS</h2>
             <p><em>Real-time inventory monitoring with MIN/MAX range validation</em></p>
@@ -139,7 +136,6 @@
             <p><em>Note: System will validate range feasibility before simulation and track real-time inventory during operations</em></p>
         </div>
 
-        <!-- NEW CHARTERING RATES SECTION -->
         <div class="input-section">
             <h2>⚓ Available Cargo Types, Capacities & Chartering Rates</h2>
             <p><em>Optimization will consider both capacity and chartering costs</em></p>
@@ -233,11 +229,9 @@
             <p><em>Note: Return journey inclusion is configurable per vessel type. Charter Period = Journey + Pre-Discharge + Pumping + Return (if checked)</em></p>
         </div>
 
-        <!-- ENHANCED CARGO SCHEDULING SECTION -->
         <div class="input-section">
             <h2>🚢 Enhanced Cargo Scheduling</h2>
             
-            <!-- Departure Selection -->
             <div class="input-row">
                 <label>Cargo Departure:</label>
                 <div class="departure-selector">
@@ -248,7 +242,6 @@
                 </div>
             </div>
 
-            <!-- Manual Date/Time Input -->
             <div id="manualDepartureSection" style="display: none;">
                 <div class="input-row">
                     <label>Manual Departure Date & Time:</label>
@@ -274,7 +267,6 @@
                 <span>days (berth waiting, customs)</span>
             </div>
 
-            <!-- Discharge & Processing Components -->
             <h3>🏭 Discharge & Processing</h3>
             
             <div class="input-row">
@@ -313,7 +305,6 @@
                 <span class="status-indicator status-lab-testing">LAB TESTING (1 day)</span> → 
                 <span class="status-indicator status-ready">READY</span></em></p>
             
-            <!-- Default Dead Bottom Input -->
             <div class="input-row">
                 <label>Dead Bottom (all tanks):</label>
                 <input type="number" id="defaultDeadBottom" value="10000" min="10000" max="10500" onchange="autoSaveInputs()">
@@ -327,7 +318,6 @@
             </div>
             
             <div class="tank-grid" id="tankGrid">
-                <!-- Tanks 1-12 -->
                 <div class="tank-box">
                     <h4>Tank 1</h4>
                     <div class="tank-input-row">
@@ -545,7 +535,6 @@
             <button onclick="showTankStatus()">🛢️ Tank Status</button>
             <button onclick="exportCharts()">📈 Charts</button>
             
-            <!-- Navigation Buttons -->
             <button onclick="scrollToTop()" style="background-color: #17a2b8;">⬆️ TOP</button>
             <button onclick="scrollToCargoReport()" style="background-color: #17a2b8;">📊 MIDDLE</button>
             <button onclick="scrollToBottom()" style="background-color: #17a2b8;">⬇️ DOWN</button>
@@ -559,6 +548,13 @@
             <p>Running simulation...</p>
         </div>
 
+        <div id="session-info" style="display: none; background-color: #e9f5ff; border: 1px solid #b3d7ff; padding: 10px; border-radius: 5px; margin-bottom: 20px;">
+            <p id="simulation-status"><strong>✅ Simulation Complete!</strong></p>
+            <p>Please copy this ID to view results in the Streamlit Dashboard:</p>
+            <p style="font-size: 1.2em; color: #0056b3; overflow-wrap: break-word;">
+                <strong>Session ID: <span id="session-id-display" style="color:red;"></span></strong>
+            </p>
+        </div>
         <div id="results" class="results" style="display: none;">
             <p id="reportTimestamp" style="text-align: right; font-size: 0.8em; color: #666;"></p>
             <div class="tabs">  

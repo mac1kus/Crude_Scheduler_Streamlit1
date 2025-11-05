@@ -8,6 +8,7 @@ from solver import optimize_crude_mix_schedule
 from collections import defaultdict
 import re
 import pandas as pd
+import uuid # <-- 1. IMPORT UUID
 
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
@@ -15,7 +16,7 @@ from openpyxl.utils import get_column_letter
 
 # Import the Simulator class from your scheduler script
 from scheduler import Simulator
-SUMMARY_FILE_PATH = "/tmp/daily_summary.csv"
+SUMMARY_FILE_PATH = "/tmp/daily_summary.csv" # This path is no longer used by the new logic, but safe to keep
 
 # --- User Authentication ---
 APP_USERNAME = os.environ.get("APP_USERNAME", "admin")
@@ -1441,42 +1442,56 @@ def register_routes(app):
                     day_num = (datetime.strptime(log_entry['Timestamp'], "%d/%m/%Y %H:%M") - cfg['start_dt']).days + 1
                     alerts.append({"day": day_num, "type": log_entry.get("Level").lower(), "message": log_entry.get("Message")})
 
-            # --- START FINAL CRITICAL FIX BLOCK ---
+            # --- 2. START NEW MULTI-USER SAVE LOGIC ---
+            # This REPLACES the old "CRITICAL FIX BLOCK"
             try:
+                # 1. Create unique session ID and folder
+                session_id = str(uuid.uuid4())
+                output_folder = f"/tmp/{session_id}"
+                os.makedirs(output_folder, exist_ok=True)
+                
+                # 2. Define file paths *inside* the unique folder
+                summary_path = os.path.join(output_folder, "daily_summary.csv")
+                log_path = os.path.join(output_folder, "simulation_log.csv")
+                cargo_path = os.path.join(output_folder, "cargo_report.csv")
+                snapshot_path = os.path.join(output_folder, "tank_snapshots.csv")
+
+                # 3. Save all files ONLY to the unique folder
                 if sim.daily_summary_rows:
-                    # CORRECT: Convert list of dicts to DataFrame
-                    pd.DataFrame(sim.daily_summary_rows).to_csv("/tmp/daily_summary.csv", index=False)
-                
+                    pd.DataFrame(sim.daily_summary_rows).to_csv(summary_path, index=False)
                 if sim.daily_log_rows:
-                    # CORRECT: Convert list of dicts to DataFrame
-                    pd.DataFrame(sim.daily_log_rows).to_csv("/tmp/simulation_log.csv", index=False)
-                    
+                    pd.DataFrame(sim.daily_log_rows).to_csv(log_path, index=False)
                 if sim.cargo_report_rows:
-                    # CORRECT: Convert list of dicts to DataFrame
-                    pd.DataFrame(sim.cargo_report_rows).to_csv("/tmp/cargo_report.csv", index=False)
-                
+                    pd.DataFrame(sim.cargo_report_rows).to_csv(cargo_path, index=False)
                 if sim.snapshot_log:
-                    # CORRECT: Convert list of dicts to DataFrame
-                    pd.DataFrame(sim.snapshot_log).to_csv("/tmp/tank_snapshots.csv", index=False)
+                    pd.DataFrame(sim.snapshot_log).to_csv(snapshot_path, index=False)
+                
+                # This is the print statement you will see in your Render logs
+                print(f"[INFO] Simulation complete. Files saved to: {output_folder}")
 
             except Exception as e:
-                print(f"Error saving all Streamlit API files: {e}")
+                print(f"Error saving simulation files to {output_folder}: {e}")
+                import traceback
+                traceback.print_exc()
                 return jsonify({'error': f'Failed to save necessary CSV files: {str(e)}'}), 500
             
-            # --- END FINAL CRITICAL FIX BLOCK ---
+            # --- END NEW MULTI-USER SAVE LOGIC ---
 
-            # Create the simple map Streamlit needs for downloads
+
+            # Create the download map *using the new session_id*
             csv_download_urls = {
-                "daily_summary.csv": "/api/get_results",
-                "simulation_log.csv": "/download/simulation_log.csv",
-                "cargo_report.csv": "/download/cargo_report.csv",
-                "tank_snapshots.csv": "/download/tank_snapshots.csv"
+                "daily_summary.csv": f"/download/{session_id}/daily_summary.csv",
+                "simulation_log.csv": f"/download/{session_id}/simulation_log.csv",
+                "cargo_report.csv": f"/download/{session_id}/cargo_report.csv",
+                "tank_snapshots.csv": f"/download/{session_id}/tank_snapshots.csv"
             }
-
+            
             # NOTE: The manual download logic is handled in the frontend via main.js
             
+            # Return the session_id in the JSON response
             return jsonify({
                 'success': True,
+                'session_id': session_id,  # <-- CRITICAL: Tell Streamlit the ID
                 'csv_files': csv_download_urls,
                 'daily_summary': sim.daily_summary_rows,
                 'cargo_report': sim.cargo_report_rows,
@@ -1767,6 +1782,8 @@ def register_routes(app):
         """
         NEW endpoint for Streamlit. 
         It sends the file from the fixed path and does NOT delete it.
+        This route is now a fallback and will not be used by the new
+        Streamlit app, but is safe to leave.
         """
         if not os.path.exists(SUMMARY_FILE_PATH):
             return jsonify({"error": "File not found. Please run the simulation first."}), 404
@@ -1779,66 +1796,49 @@ def register_routes(app):
             as_attachment=True
         )
 
-    @app.route("/download/<filename>")
-    def download_file(filename):
+    # --- 3. THIS IS THE NEW DOWNLOAD ROUTE ---
+    # It REPLACES the old @app.route("/download/<filename>")
+    @app.route("/download/<session_id>/<filename>")
+    def download_file_from_session(session_id, filename):
         """
-        Download simulation results. Never deletes Streamlit dashboard files.
+        Download simulation results from a specific session folder.
         """
-        directory_path = "/tmp"
-        
-        # --- CRITICAL: Files that Streamlit needs must NEVER be deleted ---
-        STREAMLIT_FILES_TO_KEEP = [
-            "simulation_log.csv", 
-            "cargo_report.csv", 
-            "tank_snapshots.csv",  
-            "daily_summary.csv"    
-        ]
-        
         try:
-            # Security check
+            # --- SECURITY CHECKS ---
+            # Check for path traversal in session_id
+            if ".." in session_id or "/" in session_id:
+                print(f"[SECURITY] Invalid session_id requested: {session_id}")
+                return jsonify({"error": "Invalid session ID format"}), 400
+            
+            # Check for path traversal in filename
             if ".." in filename or "/" in filename:
                 print(f"[SECURITY] Invalid filename requested: {filename}")
-                return jsonify({"error": "Invalid filename requested"}), 400
-
-            file_path = os.path.join(directory_path, filename)
+                return jsonify({"error": "Invalid filename format"}), 400
             
-            if os.path.exists(file_path):
-                # Check file size and modification time
-                file_size = os.path.getsize(file_path)
-                file_mtime = datetime.fromtimestamp(os.path.getmtime(file_path))
-                
+            # Safely construct the path
+            directory_path = f"/tmp/{session_id}"
+            file_path = os.path.join(directory_path, filename)
+
+            # --- Cleaned up logging ---
+            print(f"[DOWNLOAD] Request for session: {session_id}, file: {filename}")
+            print(f"[DOWNLOAD] Full path: {file_path}")
 
             if not os.path.exists(file_path):
                 print(f"[ERROR] File not found: {file_path}")
-                return jsonify({"error": "File not found on server"}), 404
+                return jsonify({"error": "File not found on server. Session may have expired or simulation failed."}), 404
             
-            # NEVER delete Streamlit files
-            should_delete = filename not in STREAMLIT_FILES_TO_KEEP
-            
-            response = send_from_directory(
+            # --- File found, send it ---
+            # These files are session-specific, so we don't need the "STREAMLIT_FILES_TO_KEEP" logic.
+            # We can let Render's /tmp cleanup handle it.
+            return send_from_directory(
                 directory_path, 
                 filename, 
                 as_attachment=True, 
                 download_name=filename
             )
             
-            # Only schedule cleanup for non-Streamlit files
-            if should_delete:
-                print(f"[INFO] Will delete {filename} after sending")
-                @response.call_on_close
-                def cleanup_file():
-                    try:
-                        os.remove(file_path)
-                        print(f"[CLEANUP] Deleted {file_path}")
-                    except Exception as e:
-                        print(f"[CLEANUP ERROR] Failed to delete {file_path}: {e}")
-            else:
-                print(f"[INFO] Keeping {filename} (Streamlit dashboard file)")
-
-            return response
-            
         except Exception as e:
-            print(f"[ERROR] Exception in download_file: {e}")
+            print(f"[ERROR] Exception in download_file_from_session: {e}")
             import traceback
             traceback.print_exc()
             return jsonify({"error": "An unexpected error occurred during file transfer."}), 500

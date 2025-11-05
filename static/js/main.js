@@ -255,20 +255,22 @@ function removeOneTank() {
 
 function addNewTankBox(tankNumber) {
     const tankGrid = document.getElementById('tankGrid');
+    // Get the current default values from the UI
     const tankCapacity = document.getElementById('tankCapacity').value;
-    
+    const defaultDeadBottom = document.getElementById('defaultDeadBottom').value;
+
     const tankBox = document.createElement('div');
     tankBox.className = 'tank-box';
     tankBox.innerHTML = `
         <h4>Tank ${tankNumber}</h4>
         <div class="tank-input-row">
             <label>Current Level:</label>
-            <input type="number" id="tank${tankNumber}Level" value="0" min="0" max="${tankCapacity}" onchange="autoSaveInputs()">
+            <input type="number" id="tank${tankNumber}Level" value="${tankCapacity}" min="0" max="${tankCapacity}" onchange="autoSaveInputs()">
             <span>bbl</span>
         </div>
         <div class="tank-input-row">
             <label>Dead Bottom:</label>
-            <input type="number" id="deadBottom${tankNumber}" value="10000" min="10000" max="10500" onchange="autoSaveInputs()">
+            <input type="number" id="deadBottom${tankNumber}" value="${defaultDeadBottom}" min="10000" max="10500" onchange="autoSaveInputs()">
             <span>bbl</span>
         </div>
     `;
@@ -319,10 +321,10 @@ function toggleDepartureMode() {
 
     if (mode === 'manual') {
         manualSection.style.display = 'block';
-        solverSection.style.display = 'none';
+        if (solverSection) solverSection.style.display = 'none'; // Check if solverSection exists
     } else {
         manualSection.style.display = 'none';
-        solverSection.style.display = 'block';
+        if (solverSection) solverSection.style.display = 'block'; // Check if solverSection exists
     }
 }
 
@@ -500,6 +502,10 @@ async function autoLoadInputs() {
 async function runSimulation() {
     try {
         Utils.showLoading(true);
+        // --- START: HIDE SESSION ID ON NEW RUN ---
+        document.getElementById('session-info').style.display = 'none';
+        document.getElementById('session-id-display').innerText = '';
+        // --- END: HIDE SESSION ID ON NEW RUN ---
 
         // --- 1. Parameter Collection and Preparation ---
         let params;
@@ -537,10 +543,30 @@ async function runSimulation() {
 
         // --- 3. Process Results ---
         const simulationData = await response.json();
-        if (simulationData.error) {
-            alert('Simulation Error: ' + simulationData.error);
+        
+        // --- START: MODIFIED SUCCESS/ERROR HANDLING ---
+        // Check for an error message OR success:false
+        if (simulationData.error || simulationData.success === false) {
+            alert('Simulation Error: ' + (simulationData.error || simulationData.message || 'Unknown error'));
+            document.getElementById('session-info').style.display = 'none'; // Ensure box is hidden
             return;
         }
+
+        // --- START: NEW SESSION ID DISPLAY LOGIC ---
+        // If we are here, it was successful. Check for the session_id.
+        if (simulationData.session_id) {
+            // Put the ID into the <span> in index.html
+            document.getElementById('session-id-display').innerText = simulationData.session_id;
+            // Show the whole success box
+            document.getElementById('session-info').style.display = 'block';
+            // Update the status text
+            document.getElementById('simulation-status').innerHTML = '<strong>✅ Simulation Complete!</strong>';
+        } else {
+            // Hide the box if no ID was sent (e.g., error or old version)
+            document.getElementById('session-info').style.display = 'none';
+        }
+        // --- END: NEW SESSION ID DISPLAY LOGIC ---
+        // --- END: MODIFIED SUCCESS/ERROR HANDLING ---
 
         // Transform and store results (Keeping existing logic for data processing)
         if (simulationData.simulation_data) {
@@ -622,13 +648,61 @@ async function runSimulation() {
         // Display results
         displayResults(currentResults);
         displayInventoryTracking(currentResults.simulation_data); 
+        // --- 4. START: NEW AUTO-DOWNLOAD LOGIC ---
+        // This will now run *in addition* to showing the session_id
+        if (simulationData.csv_files && simulationData.session_id) {
+            
+            console.log('Attempting sequential download of CSV files using session URLs.');
+
+            // The 'csv_files' map now contains the session-based URLs
+            const filesToDownload = Object.entries(simulationData.csv_files);
+            
+            // Helper function to create a delay
+            const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+            // Execute downloads sequentially with a small delay
+            (async () => {
+                for (const [filename, url] of filesToDownload) {
+                    const link = document.createElement('a');
+                    
+                    let absoluteUrl = url;
+                    if (url.startsWith('/')) {
+                        // This makes it work on your local server
+                        absoluteUrl = window.location.origin + url;
+                    }
+
+                    link.href = absoluteUrl;
+                    link.download = filename; // This tells the browser to save it
+                    link.style.display = 'none';
+                    document.body.appendChild(link);
+                    
+                    // Trigger the download
+                    link.click();
+                    document.body.removeChild(link);
+
+                    // Wait 300ms to prevent browser popup blockers
+                    await delay(300); 
+                }
+                
+                const fileCount = filesToDownload.length;
+                console.log(`✅ Download process initiated for ${fileCount} CSV files. Check your downloads folder.`);
+            })();
+            
+        } else if (simulationData.download_url) {
+            // Legacy: Handle old zip file format
+            window.location.href = simulationData.download_url;
+        }
+        // --- END: NEW AUTO-DOWNLOAD LOGIC ---
 
         Utils.showResults();
         showTab('simulation', document.querySelector('.tab'));
         
         // --- 4. Handle Delayed CSV File Downloads (The Fix) ---
-        if (simulationData.csv_files && Object.keys(simulationData.csv_files).length > 0) {
-            
+        // This download logic is now DEPRECATED because files are in a session folder.
+        // We leave it here, but it won't run because csv_files is now a map of *session* URLs.
+        // The user must use the Streamlit app.
+        if (simulationData.csv_files && !simulationData.session_id) { 
+            // Only run if it's the OLD format (no session_id)
             console.log('Attempting sequential download of CSV files to avoid browser block.');
 
             const filesToDownload = Object.entries(simulationData.csv_files);
@@ -666,6 +740,9 @@ async function runSimulation() {
     } catch (error) {
         console.error('Simulation error:', error);
         alert('Simulation failed: ' + error.message);
+        // --- START: HIDE SESSION ID ON ERROR ---
+        document.getElementById('session-info').style.display = 'none';
+        // --- END: HIDE SESSION ID ON ERROR ---
     } finally {
         Utils.showLoading(false);
     }

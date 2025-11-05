@@ -9,8 +9,7 @@ import math
 import requests
 import io
 
-FLASK_APP_URL = "https://crude-sim-backend.onrender.com"
-
+FLASK_APP_URL = "http://127.0.0.1:5000"
 
 # Try to import Excel support libraries
 try:
@@ -80,34 +79,35 @@ def safe_read_csv(filepath, **kwargs):
         st.error(f"Failed to read {os.path.basename(filepath)}: {e}")
         return None
 
-# --- START NEW load_data FUNCTION ---
+# --- START REPLACEMENT load_data FUNCTION ---
 def load_data():
     """
-    Load simulation data by downloading directly from the LOCAL Flask service
-    and reading it into memory.
+    Load simulation data from the Flask service using the
+    session_id stored in Streamlit's session_state.
     """
     
-    # --- THIS IS THE CRITICAL CHANGE ---
-    # Use the local Flask app address and port (must match your app.py)
-    
-    
-    st.info(f"Connecting to Flask server at {FLASK_APP_URL}...")
+    # 1. Check if a session_id exists (from the sidebar text input).
+    if 'session_id' not in st.session_state or not st.session_state['session_id']:
+        st.info("Please paste a Simulation ID into the sidebar and click 'Load Data'.")
+        return None, None, None, None, {}, None
 
-    # Define the endpoints we need
-    # We will fetch 'daily_summary' from the new '/api/get_results'
-    # We will fetch the others from the '/download/' route
+    session_id = st.session_state['session_id']
+    st.info(f"Loading data for session: {session_id}")
+
+    # 2. Define the endpoints using the unique session_id
     endpoints = {
-        'summary_df': f"{FLASK_APP_URL}/api/get_results", 
-        'log_df': f"{FLASK_APP_URL}/download/simulation_log.csv",
-        'cargo_df': f"{FLASK_APP_URL}/download/cargo_report.csv",
-        'snapshot_df': f"{FLASK_APP_URL}/download/tank_snapshots.csv"
+        'summary_df': f"{FLASK_APP_URL}/download/{session_id}/daily_summary.csv", 
+        'log_df': f"{FLASK_APP_URL}/download/{session_id}/simulation_log.csv",
+        'cargo_df': f"{FLASK_APP_URL}/download/{session_id}/cargo_report.csv",
+        'snapshot_df': f"{FLASK_APP_URL}/download/{session_id}/tank_snapshots.csv"
     }
     
     dataframes = {}
     crude_mix = {}
     processing_rate_html = None
     
-    # Loop through and try to download each file
+    # 3. Loop through and try to download each file
+    all_files_loaded = True
     for df_name, url in endpoints.items():
         try:
             response = requests.get(url)
@@ -117,24 +117,29 @@ def load_data():
                 csv_data = response.content.decode('utf-8')
                 
                 # Use io.StringIO to turn the text string into a file-like object
-                # that pandas can read
                 dataframes[df_name] = pd.read_csv(io.StringIO(csv_data))
                 st.success(f"Successfully loaded {df_name}")
             else:
-                st.warning(f"Could not load {df_name}. Server responded with {response.status_code}.")
+                st.error(f"Failed to load {df_name}. Server responded with {response.status_code}. Check your ID.")
                 dataframes[df_name] = None
+                all_files_loaded = False
                 
         except requests.exceptions.RequestException as e:
-            st.error(f"Failed to connect to Flask app for {df_name} at {url}. Is the Flask app running?")
+            st.error(f"Failed to connect to Flask app for {df_name} at {url}.")
             dataframes[df_name] = None
+            all_files_loaded = False
     
+    if not all_files_loaded:
+        st.error("One or more files failed to load. Please check the Simulation ID and try again.")
+        return None, None, None, None, {}, None
+        
     # Assign to the variables your app expects
     log_df = dataframes.get('log_df')
     summary_df = dataframes.get('summary_df')
     cargo_df = dataframes.get('cargo_df')
     snapshot_df = dataframes.get('snapshot_df')
     
-    # --- (The rest of this is your original processing logic) ---
+    # --- (The rest of this is your original processing logic, it is correct) ---
     
     if log_df is not None:
         try:
@@ -203,7 +208,7 @@ def load_data():
             st.warning(f"Could not parse timestamps from first column: {e}")
 
     return log_df, summary_df, cargo_df, snapshot_df, crude_mix, processing_rate_html
-# --- END NEW load_data FUNCTION ---
+# --- END REPLACEMENT load_data FUNCTION ---
 
 def detect_number_of_tanks(log_df, snapshot_df):
     """Dynamically detect the number of tanks from log and snapshot data"""
@@ -501,15 +506,37 @@ def main():
     st.markdown("### Dynamic Multi-Tank System Monitor")
     st.markdown("---")
     
+    # --- START REPLACEMENT SIDEBAR BLOCK ---
     # Sidebar
     with st.sidebar:
         st.header("📁 Data Source")
         st.info("Data is loaded directly from the Flask app.")
         
-        if st.button("🔄 Reload Data", type="primary", use_container_width=True):
-            st.rerun()
+        # --- START: NEW SESSION ID INPUT ---
+        st.header("🔍 Load Simulation")
+        
+        # 1. Add a text input for the session_id
+        # The value is pre-filled from session_state, so it's "sticky"
+        session_id_input = st.text_input(
+            "Enter Simulation ID", 
+            value=st.session_state.get('session_id', ''),
+            placeholder="Paste ID from simulation page..."
+        )
+        
+        # 2. Add a button to load the data for that ID
+        if st.button("⬇️ Load Data", type="primary", use_container_width=True):
+            if session_id_input:
+                # Save the ID to the session_state so it's remembered
+                st.session_state['session_id'] = session_id_input
+                # Rerun the app to make load_data() use the new ID
+                st.rerun() 
+            else:
+                st.warning("Please paste a Simulation ID.")
         
         st.markdown("---")
+        # --- END: NEW SESSION ID INPUT ---
+    # --- END REPLACEMENT SIDEBAR BLOCK ---
+        
     # Load data
     log_df, summary_df, cargo_df, snapshot_df, crude_mix, processing_rate_html = load_data()
     
@@ -530,23 +557,13 @@ def main():
         
         # Display data timestamp from filename
         if log_df is not None and not log_df.empty:
-            # Parse timestamp from filename (format: simulation_log_YYYYMMDD_HHMMSS.csv)
-            try:
-                log_files = [f for f in os.listdir(folder_path) if f.startswith('simulation_log_') and f.endswith('.csv')]
-                if log_files:
-                    latest_file = sorted(log_files)[-1]
-                    # Extract timestamp from filename
-                    timestamp_str = latest_file.replace('simulation_log_', '').replace('.csv', '')
-                    # Parse format: YYYYMMDD_HHMMSS
-                    file_timestamp = datetime.strptime(timestamp_str, '%Y%m%d_%H%M%S')
-                    st.success(f"📅 Data loaded: {file_timestamp.strftime('%d/%m/%Y %H:%M:%S')}")
-            except:
-                # Fallback to log data timestamp
-                latest_timestamp = log_df['Timestamp'].max()
-                st.success(f"📅 Data loaded: {latest_timestamp.strftime('%d/%m/%Y %H:%M')}")
+            # Fallback to log data timestamp
+            latest_timestamp = log_df['Timestamp'].max()
+            st.success(f"📅 Data loaded: {latest_timestamp.strftime('%d/%m/%Y %H:%M')}")
     
     if log_df is None and snapshot_df is None:
-        st.error("❌ No data files found. Please check the folder path.")
+        # This is now the default state, so we make it less "error-y"
+        st.warning("Please load a simulation using the sidebar.")
         return
     
     # Initialize session state for selected time
@@ -752,7 +769,7 @@ def main():
             # Create a dataframe for display
             mix_df = pd.DataFrame([
                 {"Crude Name": crude, "Percentage (%)": value}
-                for crude, value in crude_mix.items()
+                for crude, value in crude_mix.items()  # <-- FIX 1
             ])
             
             # Display table
@@ -760,11 +777,11 @@ def main():
             
             # Display pie chart
             try:
-                numeric_values = list(crude_mix.values())
+                numeric_values = list(crude_mix.values()) # <-- FIX 2
                 if sum(numeric_values) > 0:
                     import plotly.graph_objects as go
                     fig = go.Figure(data=[go.Pie(
-                        labels=list(crude_mix.keys()),
+                        labels=list(crude_mix.keys()), # <-- FIX 3
                         values=numeric_values,
                         hole=0.3
                     )])
